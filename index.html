@@ -120,6 +120,9 @@ button{cursor:pointer}
 .blk{margin:0 0 .95em;overflow-wrap:break-word;scroll-margin-top:calc(env(safe-area-inset-top,0px) + 68px)}
 h2.blk{font-size:1.28em;line-height:1.25;font-weight:600;margin:1.5em 0 .7em;text-wrap:balance}
 h2.blk:first-child{margin-top:0}
+.blk.speaking{background:var(--bg);border-radius:6px;outline:8px solid var(--bg)}
+@media (max-width:440px){#rtitle{visibility:hidden}}
+.field select{width:100%;border:1px solid var(--line);background:var(--paper);border-radius:8px;padding:9px 10px;font-size:15px;font-weight:400}
 #text.guided .blk{color:var(--faint);cursor:pointer}
 #text.guided .w.on{color:var(--hl-ink);background:var(--hl)}
 body.guiding #page{padding-bottom:55vh}
@@ -194,6 +197,7 @@ body.guiding #page{padding-bottom:55vh}
       <button class="tb" id="btoc">Índice</button>
       <button class="tb" id="bset" aria-label="Ajustes de lectura">Aa</button>
       <button class="tb" id="bguide" aria-pressed="false">Línea</button>
+      <button class="tb" id="bspeak" aria-pressed="false" aria-label="Leer en voz alta" title="Leer en voz alta">🔊</button>
     </div>
     <div id="pline"><div id="pfill"></div></div>
   </header>
@@ -231,6 +235,10 @@ body.guiding #page{padding-bottom:55vh}
     <div class="field">Lectura línea a línea
       <div class="seg" id="segm"><button data-v="fija">Línea fija</button><button data-v="barrido">Barrido</button><button data-v="deslizar">Deslizar</button></div>
       <span>Línea fija: la línea se queda quieta y el texto sube. Barrido: la línea baja por la página y, al llegar abajo, pasa a la siguiente. Deslizar: el texto sube solo, sin resaltar, a tu velocidad en palabras por minuto; toca el texto para pausar.</span></div>
+    <div class="field" id="ttsbox">Lectura en voz alta 🔊
+      <label class="field" for="fvoice"><span>Voz</span><select id="fvoice"><option value="">Automática (según el idioma del libro)</option></select></label>
+      <label class="field" for="frate"><span>Velocidad de la voz: <b id="fratel">1,0×</b></span><input id="frate" type="range" min="0.6" max="2" step="0.1"></label>
+    </div>
     <label class="check" for="fadapt"><input id="fadapt" type="checkbox"><span>En lectura línea a línea, ajustar la velocidad a mi ritmo cuando avanzo a mano.</span></label>
   </div>
 </section>
@@ -300,13 +308,14 @@ const DB={db:null,mem:{meta:new Map(),text:new Map(),raw:new Map(),kv:new Map()}
 };
 
 /* ---------- Ajustes ---------- */
-const S=Object.assign({size:20,lh:1.6,width:'34em',font:'literata',paper:'auto',wpm:220,adapt:true,flow:'fija'},LS.get('ml-ajustes',{}));
+const S=Object.assign({size:20,lh:1.6,width:'34em',font:'literata',paper:'auto',wpm:220,adapt:true,flow:'fija',voice:'',rate:1},LS.get('ml-ajustes',{}));
 const FONTS={literata:'"Literata",Georgia,"Times New Roman",serif',atkinson:'"Atkinson Hyperlegible",Verdana,system-ui,sans-serif',sistema:'system-ui,-apple-system,"Segoe UI",sans-serif'};
 const saveS=()=>LS.set('ml-ajustes',S);
 function applyS(){
   const st=document.documentElement.style;
   st.setProperty('--fs',S.size+'px');st.setProperty('--lh',S.lh);st.setProperty('--mw',S.width);st.setProperty('--rf',FONTS[S.font]||FONTS.literata);
   if(S.paper==='auto')delete document.body.dataset.paper;else document.body.dataset.paper=S.paper;
+  $('frate').value=S.rate;$('fratel').textContent=String(S.rate.toFixed(1)).replace('.',',')+'×';$('fvoice').value=S.voice||'';
   $('fsize').value=S.size;$('flh').value=S.lh;$('fadapt').checked=!!S.adapt;
   for(const [id,v] of [['segw',S.width],['segf',S.font],['segp',S.paper],['segm',S.flow]])
     for(const b of $(id).children)b.setAttribute('aria-pressed',b.dataset.v===v?'true':'false');
@@ -727,7 +736,7 @@ async function openBook(id){
   const w=meta.pos.w;showBlock(meta.pos.b||0);R.meta.pos.w=w||0;
 }
 function closeBook(){
-  setGuided(false);const sum=stopTimer();saveNow();R.meta=null;$('text').textContent='';
+  stopSpeak();setGuided(false);const sum=stopTimer();saveNow();R.meta=null;$('text').textContent='';
   $('reader').hidden=true;$('lib').hidden=false;document.body.classList.remove('reading');window.scrollTo(0,0);status('');loadLib().then(()=>{renderLib();if(sum)showSummary(sum);});
 }
 
@@ -830,6 +839,7 @@ function play(){R.playing=true;if(slide()){slideLoop();$('gplay').textContent='�
 function pause(){R.playing=false;clearTimeout(R.timer);cancelAnimationFrame(R.raf);$('gplay').textContent='▶';$('gplay').setAttribute('aria-label','Avance automático');wake(false);}
 function setGuided(on){
   if(on===R.guided)return;
+  if(on)stopSpeak();
   R.guided=on;$('text').classList.toggle('guided',on&&!slide());$('gbar').hidden=!on;$('pager').hidden=on;
   document.body.classList.toggle('guiding',on);$('bguide').setAttribute('aria-pressed',on?'true':'false');
   if(on&&slide()){track();play();}
@@ -837,6 +847,82 @@ function setGuided(on){
   else{pause();if(R.onSp)for(const s of R.onSp)s.classList.remove('on');unwrap(R.curEl);R.curEl=null;R.onSp=null;}
 }
 const reline=()=>{R.ppw=0;if(R.guided&&R.meta&&!slide()){setLine(R.bi,0,R.meta.pos.w||0);if(R.playing)schedule();}};
+
+/* ---------- Lectura en voz alta (voz del propio dispositivo) ---------- */
+const TTS='speechSynthesis' in window&&typeof SpeechSynthesisUtterance!=='undefined';
+const SP={on:false,tok:0,b:0,lang:'es',el:null};
+const voices=()=>{try{return speechSynthesis.getVoices()||[];}catch(e){return [];}};
+function guessLang(){
+  const t=' '+R.blocks.slice(0,60).map(b=>b.s).join(' ').toLowerCase()+' ',c=re=>(t.match(re)||[]).length;
+  return c(/\b(the|and|of|to|is|that|with|was)\b/g)>c(/\b(el|la|de|que|los|las|en|por|una)\b/g)?'en':'es';
+}
+function pickVoice(){
+  const vs=voices();
+  if(S.voice){const v=vs.find(v=>v.voiceURI===S.voice);if(v)return v;}
+  const m=vs.filter(v=>(v.lang||'').toLowerCase().replace('_','-').startsWith(SP.lang));
+  return m.find(v=>/es-es|en-gb|en-us/i.test(v.lang.replace('_','-'))&&/google/i.test(v.name))||m.find(v=>v.localService)||m[0]||null;
+}
+function chunks(s){
+  const out=[];
+  for(const x of s.match(/[^.!?…]+[.!?…]+["»”')\]]*\s*|[^.!?…]+$/g)||[s]){
+    if(x.length<=230){out.push(x);continue;}
+    let acc='';for(const y of x.split(/(?<=[,;:])\s+/)){if(acc&&acc.length+y.length>200){out.push(acc);acc='';}acc+=(acc?' ':'')+y;}
+    if(acc)out.push(acc);
+  }
+  return out.filter(x=>x.trim());
+}
+function spkMark(el){
+  if(SP.el&&SP.el!==el)SP.el.classList.remove('speaking');
+  SP.el=el;if(!el)return;el.classList.add('speaking');
+  const r=el.getBoundingClientRect(),top=$('bar').getBoundingClientRect().bottom;
+  if(r.top<top+8||r.top>innerHeight*0.7)window.scrollTo({top:scrollY+r.top-top-24,behavior:reduce?'auto':'smooth'});
+}
+function speakBlock(tok){
+  if(tok!==SP.tok||!SP.on||!R.meta)return;
+  if(SP.b>=R.blocks.length){R.meta.pct=1;paint();stopSpeak();return;}
+  const i=secOf(SP.b);if(i!==R.sec)renderSec(i);
+  spkMark(blkEl(SP.b));
+  R.meta.pos={b:SP.b,w:0};R.meta.pct=R.cum[SP.b]/R.total;paint();saveSoon();
+  const parts=chunks(R.blocks[SP.b].s);let k=0;
+  const next=()=>{
+    if(tok!==SP.tok||!SP.on)return;
+    if(k>=parts.length){SP.b++;speakBlock(tok);return;}
+    const u=new SpeechSynthesisUtterance(parts[k++]),v=pickVoice();
+    if(v){u.voice=v;u.lang=v.lang;}else u.lang=SP.lang==='en'?'en-GB':'es-ES';
+    u.rate=S.rate;u.onend=next;
+    u.onerror=e=>{if(e&&(e.error==='interrupted'||e.error==='canceled'))return;next();};
+    try{speechSynthesis.speak(u);}catch(e){stopSpeak();status('Este navegador no ha podido leer el texto en voz alta.',true);}
+  };
+  next();
+}
+function speakFrom(b){
+  SP.tok++;try{speechSynthesis.cancel();}catch(e){}
+  SP.on=true;SP.b=clamp(b,0,R.blocks.length-1);$('bspeak').setAttribute('aria-pressed','true');wake(true);
+  const tok=SP.tok;setTimeout(()=>speakBlock(tok),80);
+}
+function stopSpeak(){
+  if(!SP.on)return;
+  SP.on=false;SP.tok++;try{speechSynthesis.cancel();}catch(e){}
+  if(SP.el)SP.el.classList.remove('speaking');SP.el=null;
+  $('bspeak').setAttribute('aria-pressed','false');wake(false);
+}
+function fillVoices(){
+  const sel=$('fvoice'),vs=voices().slice();if(!vs.length)return;
+  const rank=v=>{const l=(v.lang||'').toLowerCase();return l.startsWith('es')?0:l.startsWith('en')?1:2;};
+  vs.sort((a,b)=>rank(a)-rank(b)||a.lang.localeCompare(b.lang)||a.name.localeCompare(b.name));
+  sel.length=1;
+  for(const v of vs){if(rank(v)>1)continue;const o=document.createElement('option');o.value=v.voiceURI;o.textContent=v.name+' ('+v.lang+')';sel.appendChild(o);}
+  sel.value=S.voice||'';
+}
+if(TTS){fillVoices();try{speechSynthesis.addEventListener('voiceschanged',fillVoices);}catch(e){}}
+else{$('bspeak').hidden=true;$('ttsbox').hidden=true;}
+$('bspeak').onclick=()=>{
+  if(SP.on){stopSpeak();return;}
+  setGuided(false);track();SP.lang=guessLang();speakFrom(R.meta.pos.b||0);
+};
+$('fvoice').onchange=e=>{S.voice=e.target.value;saveS();if(SP.on)speakFrom(SP.b);};
+$('frate').oninput=e=>{S.rate=+e.target.value;saveS();applyS();};
+$('frate').onchange=()=>{if(SP.on)speakFrom(SP.b);};
 
 /* ---------- Paneles ---------- */
 let sheet=null;
@@ -878,6 +964,7 @@ $('gplay').onclick=()=>R.playing?pause():play();
 const speed=d=>{S.wpm=clamp(S.wpm+d,60,900);saveS();$('wpm').textContent=S.wpm+' ppm';if(R.playing)schedule();};
 $('gslow').onclick=()=>speed(-10);$('gfast').onclick=()=>speed(10);
 $('text').addEventListener('click',e=>{
+  if(SP.on){const el=e.target.closest('.blk');if(el)speakFrom(+el.dataset.i);return;}
   if(!R.guided)return;
   if(slide()){R.playing?pause():play();return;}const el=e.target.closest('.blk');if(!el)return;
   wrap(el);const t=document.elementFromPoint(e.clientX,e.clientY);
@@ -918,7 +1005,7 @@ const saveStatsSoon=()=>{clearTimeout(stsT);stsT=setTimeout(saveStats,15000);};
 function tick(){
   const now=Date.now(),dt=Math.min(now-T.last,10000);T.last=now;
   if(!T.on||document.hidden||!R.meta)return;
-  if(now-T.act>IDLE&&!R.playing)return;
+  if(now-T.act>IDLE&&!R.playing&&!SP.on)return;
   const s=dt/1000,k=today();
   T.sess+=s;R.meta.readSecs=(R.meta.readSecs||0)+s;ST.total+=s;ST.days[k]=(ST.days[k]||0)+s;
   saveSoon();saveStatsSoon();
