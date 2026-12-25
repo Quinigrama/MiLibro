@@ -36,6 +36,20 @@ body[data-paper="noche"]{
   --bg:#101514; --paper:#171d1c; --ink:#dfe6e3; --muted:#93a09c; --faint:#4b5754; --line:#2a3331;
   --accent:#62d0b5; --on-accent:#06231c; --hl:#f1d260; --hl-ink:#15130a; --danger:#ff8a80; --stamp:#e3a548; color-scheme:dark}
 
+/* Tinta: imita una pantalla de tinta electrónica en color (gris papel, tinta mate, colores apagados, sin movimiento) */
+body[data-paper="tinta"]{
+  --bg:#dcdad3; --paper:#e7e5de; --ink:#1d1d1b; --muted:#5f5e59; --faint:#aaa8a0; --line:#c6c4bc;
+  --accent:#4a5f59; --on-accent:#f1f0eb; --hl:#c4c2b9; --hl-ink:#111110; --danger:#7d3a33; --stamp:#6b5a45; color-scheme:light}
+body[data-paper="tinta"].reading,body[data-paper="tinta"] #pmask,body[data-paper="tinta"] #pmaskt{background-color:var(--paper);background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 .05 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");background-attachment:fixed}
+body[data-paper="tinta"] *{transition:none!important;animation:none!important;scroll-behavior:auto!important}
+body[data-paper="tinta"] .cover{filter:saturate(.35) contrast(.92)}
+body[data-paper="tinta"] #text{-webkit-font-smoothing:antialiased}
+html.paged{overflow:hidden}
+html.paged #page{padding-bottom:100vh}
+html.paged #pager{display:none}
+#pmask{position:fixed;left:0;right:0;bottom:0;z-index:4;background:var(--paper);pointer-events:none}
+#pmaskt{position:fixed;left:0;right:0;z-index:4;background:var(--paper);pointer-events:none}
+
 *{box-sizing:border-box}
 body{background:var(--bg);color:var(--ink);font-family:var(--ui);font-size:16px;line-height:1.45}
 body.reading{background:var(--paper)}
@@ -208,6 +222,7 @@ body.guiding #page{padding-bottom:55vh}
       <button class="btn primary" id="next">Seguir leyendo →</button>
     </div>
   </div>
+  <div id="pmask" hidden></div><div id="pmaskt" hidden></div>
   <div id="gbar" class="wrap" hidden>
     <div class="row">
       <button class="btn" id="gprev" aria-label="Línea anterior">▲</button>
@@ -231,7 +246,8 @@ body.guiding #page{padding-bottom:55vh}
     <div class="field">Tipo de letra
       <div class="seg" id="segf"><button data-v="literata">Literata</button><button data-v="atkinson">Atkinson</button><button data-v="sistema">Del sistema</button></div></div>
     <div class="field">Papel
-      <div class="seg" id="segp"><button data-v="auto">Automático</button><button data-v="claro">Claro</button><button data-v="sepia">Sepia</button><button data-v="noche">Noche</button></div></div>
+      <div class="seg" id="segp"><button data-v="auto">Automático</button><button data-v="claro">Claro</button><button data-v="sepia">Sepia</button><button data-v="noche">Noche</button><button data-v="tinta">Tinta</button></div>
+      <span>Tinta imita una pantalla de libro electrónico: gris papel, colores apagados y páginas que se pasan tocando, sin desplazamiento.</span></div>
     <div class="field">Lectura línea a línea
       <div class="seg" id="segm"><button data-v="fija">Línea fija</button><button data-v="barrido">Barrido</button><button data-v="deslizar">Deslizar</button></div>
       <span>Línea fija: la línea se queda quieta y el texto sube. Barrido: la línea baja por la página y, al llegar abajo, pasa a la siguiente. Deslizar: el texto sube solo, sin resaltar, a tu velocidad en palabras por minuto; toca el texto para pausar.</span></div>
@@ -315,6 +331,7 @@ function applyS(){
   const st=document.documentElement.style;
   st.setProperty('--fs',S.size+'px');st.setProperty('--lh',S.lh);st.setProperty('--mw',S.width);st.setProperty('--rf',FONTS[S.font]||FONTS.literata);
   if(S.paper==='auto')delete document.body.dataset.paper;else document.body.dataset.paper=S.paper;
+  setPaged();
   $('frate').value=S.rate;$('fratel').textContent=String(S.rate.toFixed(1)).replace('.',',')+'×';$('fvoice').value=S.voice||'';
   $('fsize').value=S.size;$('flh').value=S.lh;$('fadapt').checked=!!S.adapt;
   for(const [id,v] of [['segw',S.width],['segf',S.font],['segp',S.paper],['segm',S.flow]])
@@ -709,6 +726,7 @@ function showBlock(b){
   b=clamp(b,0,R.blocks.length-1);const i=secOf(b);if(i!==R.sec)renderSec(i);
   if(b===R.secs[i][0])window.scrollTo(0,0);else blkEl(b).scrollIntoView({block:'start'});
   R.meta.pos={b,w:0};R.meta.pct=R.cum[b]/R.total;paint();saveSoon();
+  if(paged()&&!R.guided&&!SP.on)pageReset();
 }
 const goTo=b=>{if(R.guided&&!slide()){setLine(clamp(b,0,R.blocks.length-1),0);if(R.playing)schedule();}else showBlock(b);};
 
@@ -732,12 +750,12 @@ async function openBook(id){
   R.meta=meta;R.blocks=t.blocks;R.cum=[];let c=0;for(const b of R.blocks){R.cum.push(c);c+=b.s.length;}R.total=c||1;
   R.secs=buildSecs(R.blocks);R.sec=-1;meta.opened=Date.now();if(!meta.pos)meta.pos={b:0,w:0};
   startTimer(meta);
-  $('lib').hidden=true;$('reader').hidden=false;document.body.classList.add('reading');$('rtitle').textContent=meta.title;
+  $('lib').hidden=true;$('reader').hidden=false;document.body.classList.add('reading');setPaged();$('rtitle').textContent=meta.title;
   const w=meta.pos.w;showBlock(meta.pos.b||0);R.meta.pos.w=w||0;
 }
 function closeBook(){
   stopSpeak();setGuided(false);const sum=stopTimer();saveNow();R.meta=null;$('text').textContent='';
-  $('reader').hidden=true;$('lib').hidden=false;document.body.classList.remove('reading');window.scrollTo(0,0);status('');loadLib().then(()=>{renderLib();if(sum)showSummary(sum);});
+  $('reader').hidden=true;$('lib').hidden=false;document.body.classList.remove('reading');setPaged();window.scrollTo(0,0);status('');loadLib().then(()=>{renderLib();if(sum)showSummary(sum);});
 }
 
 let scT=0;
@@ -845,8 +863,96 @@ function setGuided(on){
   if(on&&slide()){track();play();}
   else if(on){track();setLine(R.meta.pos.b||0,0,R.meta.pos.w||0);}
   else{pause();if(R.onSp)for(const s of R.onSp)s.classList.remove('on');unwrap(R.curEl);R.curEl=null;R.onSp=null;}
+  pageFit();if(!on&&paged())pageReset();
 }
-const reline=()=>{R.ppw=0;if(R.guided&&R.meta&&!slide()){setLine(R.bi,0,R.meta.pos.w||0);if(R.playing)schedule();}};
+const reline=()=>{R.ppw=0;if(R.guided&&R.meta&&!slide()){setLine(R.bi,0,R.meta.pos.w||0);if(R.playing)schedule();}
+  else if(paged()&&R.meta&&!R.guided&&!SP.on)pageReset();};
+
+/* ---------- Tinta: lectura por páginas (sin desplazamiento) ---------- */
+const paged=()=>S.paper==='tinta';
+function setPaged(){
+  const on=paged()&&document.body.classList.contains('reading');
+  document.documentElement.classList.toggle('paged',on);
+  if(on&&!LS.get('ml-tinta-aviso',false)){LS.set('ml-tinta-aviso',true);status('Modo Tinta: toca la derecha de la pantalla para pasar página y la izquierda para volver.');}
+  if(!on){$('pmask').hidden=true;$('pmaskt').hidden=true;}
+}
+function pageBox(){
+  const top=$('bar').getBoundingClientRect().bottom+14;
+  const sb=parseFloat(getComputedStyle(document.documentElement).paddingBottom)||0;
+  return {top,bot:innerHeight-sb-20};
+}
+// Renglones del texto visible (o de todo el tramo), en orden, a partir de las cajas de línea del navegador
+function lineRects(all){
+  const out=[];
+  for(const el of $('text').children){
+    if(!el.dataset.i)continue;
+    const r=el.getBoundingClientRect();
+    if(!all&&(r.bottom<-innerHeight||r.top>2*innerHeight))continue;
+    const rg=document.createRange();rg.selectNodeContents(el);
+    let last=-1e9;
+    for(const q of rg.getClientRects()){if(q.height<2||Math.abs(q.top-last)<2)continue;last=q.top;out.push({top:q.top,bottom:q.bottom});}
+  }
+  return out;
+}
+// Tapa desde el primer renglón que no cabe entero: nunca se ve una línea cortada. Devuelve dónde empieza la página siguiente.
+function pageFit(){
+  const m=$('pmask');
+  const mt=$('pmaskt');
+  if(!paged()||R.guided||SP.on||!R.meta||$('reader').hidden){m.hidden=true;mt.hidden=true;return null;}
+  const {top,bot}=pageBox();let cut=null;
+  const bb=$('bar').getBoundingClientRect().bottom;mt.hidden=false;mt.style.top=bb+'px';mt.style.height=Math.max(0,top-bb-1)+'px';
+  for(const l of lineRects()){if(l.bottom>bot+0.5&&l.top>=top-1){cut=l.top;break;}}
+  m.hidden=false;m.style.top=Math.round(cut==null?bot:cut)+'px';
+  return cut;
+}
+// Coloca el renglón de arriba justo bajo la barra (sin medio renglón escondido)
+function pageAlign(){
+  if(!paged()||!R.meta)return;
+  const {top}=pageBox();
+  const l=lineRects().find(l=>l.bottom>top+1);
+  if(l&&Math.abs(l.top-top)>0.5)window.scrollTo(0,Math.max(0,scrollY+l.top-top));
+  pageFit();track();
+}
+const pageReset=()=>{R.pstack=[];pageAlign();};
+function pageNext(){
+  const {top}=pageBox(),cut=pageFit(),here={sec:R.sec,y:scrollY};
+  if(cut!=null){(R.pstack=R.pstack||[]).push(here);window.scrollTo(0,scrollY+cut-top);}
+  else if(R.sec<R.secs.length-1){(R.pstack=R.pstack||[]).push(here);renderSec(R.sec+1);window.scrollTo(0,0);}
+  else{R.meta.pct=1;paint();saveSoon();status('Has llegado al final del libro.');return;}
+  pageAlign();
+}
+function pagePrev(){
+  const back=R.pstack&&R.pstack.pop();   // volver a una página ya vista: exactamente la misma
+  if(back){if(back.sec!==R.sec)renderSec(back.sec);window.scrollTo(0,back.y);pageFit();track();return;}
+  const {top,bot}=pageBox(),h=bot-top;
+  let ls=lineRects(true),first=ls.find(l=>l.top>=top-1);
+  let limit;   // posición (absoluta) hasta la que debe llegar la página anterior
+  if(!first||first===ls[0]){
+    if(R.sec<=0)return;
+    renderSec(R.sec-1);window.scrollTo(0,0);
+    ls=lineRects(true);if(!ls.length)return;
+    limit=ls[ls.length-1].bottom+scrollY;
+  }else limit=ls[ls.indexOf(first)-1].bottom+scrollY;   // final del renglón anterior al que ahora abre la página
+  // primer renglón desde el que todo lo que queda hasta «limit» cabe en una página (mismo criterio que al avanzar)
+  const y0=scrollY,l=ls.find(l=>limit-(l.top+y0)<=h+0.5)||ls[0];
+  window.scrollTo(0,Math.max(0,l.top+y0-top));
+  pageFit();track();
+}
+const canPage=e=>paged()&&R.meta&&!R.guided&&!SP.on&&!sheet&&!$('reader').hidden&&!(e&&e.target.closest&&e.target.closest('button,a,input,select,#bar,#gbar'));
+$('page').addEventListener('click',e=>{if(!canPage(e))return;(e.clientX<innerWidth*0.3?pagePrev:pageNext)();});
+let tx=0,ty=0;
+$('page').addEventListener('touchstart',e=>{const t=e.changedTouches[0];tx=t.clientX;ty=t.clientY;},{passive:true});
+$('page').addEventListener('touchend',e=>{
+  if(!canPage(e))return;const t=e.changedTouches[0],dx=t.clientX-tx,dy=t.clientY-ty;
+  if(Math.abs(dx)>50&&Math.abs(dx)>Math.abs(dy)*1.5){e.preventDefault();(dx<0?pageNext:pagePrev)();}
+});
+let whT=0;
+addEventListener('wheel',e=>{if(!canPage(e)||Math.abs(e.deltaY)<10)return;const n=Date.now();if(n-whT<350)return;whT=n;(e.deltaY>0?pageNext:pagePrev)();},{passive:true});
+addEventListener('keydown',e=>{
+  if(!canPage(e)||e.target.matches('input,select,textarea'))return;
+  if([' ','ArrowRight','ArrowDown','PageDown'].includes(e.key)){e.preventDefault();pageNext();}
+  else if(['ArrowLeft','ArrowUp','PageUp'].includes(e.key)){e.preventDefault();pagePrev();}
+});
 
 /* ---------- Lectura en voz alta (voz del propio dispositivo) ---------- */
 const TTS='speechSynthesis' in window&&typeof SpeechSynthesisUtterance!=='undefined';
@@ -897,7 +1003,7 @@ function speakBlock(tok){
 }
 function speakFrom(b){
   SP.tok++;try{speechSynthesis.cancel();}catch(e){}
-  SP.on=true;SP.b=clamp(b,0,R.blocks.length-1);$('bspeak').setAttribute('aria-pressed','true');wake(true);
+  SP.on=true;pageFit();SP.b=clamp(b,0,R.blocks.length-1);$('bspeak').setAttribute('aria-pressed','true');wake(true);
   const tok=SP.tok;setTimeout(()=>speakBlock(tok),80);
 }
 function stopSpeak(){
@@ -905,6 +1011,7 @@ function stopSpeak(){
   SP.on=false;SP.tok++;try{speechSynthesis.cancel();}catch(e){}
   if(SP.el)SP.el.classList.remove('speaking');SP.el=null;
   $('bspeak').setAttribute('aria-pressed','false');wake(false);
+  if(paged()&&R.meta&&!R.guided)pageReset();
 }
 function fillVoices(){
   const sel=$('fvoice'),vs=voices().slice();if(!vs.length)return;
